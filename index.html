@@ -47,7 +47,7 @@ body.pilot #panel{position:static;width:min(270px,90vw);border:0;box-shadow:none
     <label for="n">Liczba (do 6 cyfr)</label>
     <input id="n" inputmode="numeric" maxlength="6" placeholder="385106">
     <div class="dwa"><button>Ustaw</button><button type="button" id="dodaj">Dodaj</button></div>
-    <small>„Ustaw” losuje bębny. „Dodaj” dolicza kwotę, a licznik spokojnie rośnie.</small>
+    <small>„Ustaw” losuje bębny. „Dodaj” dolicza kwotę, a bębny spokojnie przeskakują na nową sumę.</small>
   </form>
 </div>
 <script>
@@ -267,8 +267,9 @@ async function start(){
   KORALE.forEach(q=>q.l.forEach(b=>b.y=wcisn(b,cyfra(q))?b.b:b.a));
   function krok(dt){
     korale(dt);
-    if(spok)licznik(dt);else if(czeka!==null&&!plan.some(q=>q)&&v.every(q=>!q))spokojnie(czeka);
-    for(let i=spok?N:0;i<p.length;i++){
+    if(czeka!==null&&!plan.some(q=>q)&&v.every(q=>!q))spokojnie(czeka);
+    for(let i=0;i<p.length;i++){
+      if(i<N&&ruch[i]){jedzSam(i,dt);continue}
       const l=plan[i];
       if(l){
         l.t+=dt;if(l.t<=0)continue;
@@ -291,33 +292,38 @@ async function start(){
     cel[i]=meta+o*Math.round((p[i]+chce-meta)/o);
     plan[i]={t:Math.abs(v0)>.01?0:-opoz,p0:p[i],v0,tc,th,vc:(cel[i]-p[i]-v0*ROZPED/2)/mian};
   }
-  // Spokojne narastanie: licznik jedzie jak licznik kilometrów, zwalnia do zera dokładnie na celu
-  const CZAS=d=>Math.max(3,Math.min(24,3+6.5*Math.log10(Math.abs(d)+1)));   // sekundy; większa kwota = trochę dłużej
-  const gl01=(a,b,x)=>{x=Math.max(0,Math.min(1,(x-a)/(b-a)));return x*x*(3-2*x)};
-  let spok=null,czeka=null;
+  // Dodawanie: każdy bęben jedzie sam, najkrótszą drogą na swoją cyfrę, i staje, gdy dojedzie. Bębny bez zmiany stoją.
+  const NAJDLUZEJ=5,CZAS=d=>Math.min(NAJDLUZEJ-.3,1.5+.35*d);   // sekundy; d = ile cyfr ma przejechać bęben
+  const mod10=x=>((x%10)+10)%10,ruch=Array(N).fill(null);
+  let czeka=null;
   function spokojnie(x){
-    const cel_=Math.max(0,Math.min(999999,Math.round(Number(x)||0)));
-    if(plan.some(q=>q)||v.slice(0,N).some((q,i)=>!spok&&q)){czeka=cel_;return cel_}   // najpierw niech skończy się losowanie
-    czeka=null;
-    if(!spok){const teraz=Number(wartosc);if(teraz===cel_)return cel_;spok={s:teraz,w:0,t:0}}
-    if(spok.cel!==cel_){spok.cel=cel_;spok.t=Math.max(spok.t,CZAS(cel_-spok.s));wybuch=Math.max(wybuch,.4)}
-    wartosc=String(cel_).padStart(N,'0');return cel_;
+    const nowa=Math.max(0,Math.min(999999,Math.round(Number(x)||0)));
+    if(plan.some(q=>q)||ruch.some((q,i)=>!q&&v[i])){czeka=nowa;return nowa}   // najpierw niech skończy się losowanie
+    czeka=null;const stara=Number(wartosc);if(nowa===stara)return nowa;
+    const kier=nowa>stara?1:-1;wartosc=String(nowa).padStart(N,'0');wybuch=Math.max(wybuch,.4);
+    let nr=0;
+    for(let i=N-1;i>=0;i--){
+      const c=Number(wartosc[i]),q=ruch[i];
+      if(mod10(Math.round(q?q.p0+q.d:p[i]))===c)continue;        // stoi albo już tam jedzie
+      const v0=v[i];let d=mod10(kier*(c-p[i])),t=CZAS(d);
+      const pr=Math.max(0,v0*kier)*.45;                           // bęben w ruchu nie może przestrzelić celu
+      if(pr&&d<pr*t){if(d/pr<1){d+=10;t=CZAS(d)}else t=d/pr}
+      ruch[i]={t:v0?0:-.07*nr++,T:t,p0:p[i],v0,d:kier*d};
+    }
+    return nowa;
   }
-  function natychmiast(x){spok=null;czeka=null;wartosc=String(x).padStart(N,'0').slice(-N);for(let i=0;i<N;i++){plan[i]=null;v[i]=0;p[i]=cel[i]=Number(wartosc[i])}KORALE.forEach(q=>q.l.forEach(b=>{b.v=0;b.y=wcisn(b,cyfra(q))?b.b:b.a}))}
-  function licznik(dt){
-    const q=spok;q.t=Math.max(0,q.t-dt);const brak=q.cel-q.s,chce=3*brak/Math.max(q.t,.5);
-    q.w=Math.abs(chce)<Math.abs(q.w)&&chce*q.w>0?chce:q.w+(chce-q.w)*(1-Math.exp(-dt/.5));q.s+=q.w*dt;
-    const koniec=Math.abs(q.cel-q.s)<.004;if(koniec)q.s=q.cel;
-    const f=q.s-Math.floor(q.s),u=Math.floor(q.s)+f+(gl01(.35,.9,f)-f)*(1-gl01(1.5,6,Math.abs(q.w)));   // wolno = pojedyncze „tyknięcia”
-    let pop=0;
-    for(let k=0;k<N;k++){const i=N-1-k,m=10**k,x=k?Math.floor(u/m+1e-9)+Math.max(0,pop-9):u;pop=((x%10)+10)%10;
-      let d=x-p[i];d-=10*Math.round(d/10);v[i]=d/dt;p[i]=cel[i]=x}
-    if(koniec){for(let i=0;i<N;i++){p[i]=cel[i]=Number(wartosc[i]);v[i]=0}spok=null}
+  function natychmiast(x){ruch.fill(null);czeka=null;wartosc=String(x).padStart(N,'0').slice(-N);for(let i=0;i<N;i++){plan[i]=null;v[i]=0;p[i]=cel[i]=Number(wartosc[i])}KORALE.forEach(q=>q.l.forEach(b=>{b.v=0;b.y=wcisn(b,cyfra(q))?b.b:b.a}))}
+  function jedzSam(i,dt){
+    const q=ruch[i];q.t+=dt;if(q.t<=0)return;
+    const u=Math.min(1,q.t/q.T),a=q.v0*q.T,u2=u*u,u3=u2*u;       // łagodny start i łagodne hamowanie (wielomian 5. stopnia)
+    p[i]=q.p0+q.d*u3*(10-15*u+6*u2)+a*(u-6*u3+8*u3*u-3*u3*u2);
+    v[i]=(q.d*30*u2*(1-2*u+u2)+a*(1-18*u2+32*u3-15*u2*u2))/q.T;
+    if(u>=1){p[i]=cel[i]=mod10(Math.round(q.p0+q.d));v[i]=0;ruch[i]=null}
   }
   function ustaw(x){
     const s=String(x).replace(/\D/g,'').slice(-N).padStart(N,'0');
     czeka=null;if(s===wartosc)return s;
-    spok=null;
+    ruch.fill(null);
     const g=Number(s)>=Number(wartosc)?1:-1,tk=PIERWSZY+ODSTEP*(N-1);
     for(let k=0;k<N;k++){const i=N-1-k;jedz(i,g,PREDKOSC,PIERWSZY+ODSTEP*k,k===N-1?HAMUJ_OSTATNI:HAMUJ,Number(s[i]),.05*k)}
     jedz(6,1,1.5,tk,HAMUJ_OSTATNI,0,0);jedz(7,1,1.3,tk,HAMUJ_OSTATNI,0,0);jedz(8,1,.36,tk,HAMUJ_OSTATNI,0,0);
@@ -378,7 +384,7 @@ async function start(){
   function naprzod(dt){
     const n=Math.max(1,Math.ceil(dt*480));for(let k=0;k<n;k++)krok(dt/n);T+=dt;
     let sr=0;for(let i=0;i<N;i++){rozmycie[i]=v[i]/60*.6;sr+=Math.abs(v[i])/N}
-    const chce=CISZA+ROZRUCH*Math.max(spok?.2:0,Math.min(1,sr/PREDKOSC)**.8);obr+=(chce-obr)*(1-Math.exp(-dt/(chce>obr?.28:.55)));faza+=obr*dt;
+    const chce=CISZA+ROZRUCH*Math.max(ruch.some(q=>q)?.2:0,Math.min(1,sr/PREDKOSC)**.8);obr+=(chce-obr)*(1-Math.exp(-dt/(chce>obr?.28:.55)));faza+=obr*dt;
     wybuch*=Math.exp(-dt/.42);if(wybuch<.004)wybuch=0;
     const ped=Math.min(1,(obr-CISZA)/ROZRUCH);
     zar=[0,1].map(i=>1+.05*Math.sin(T*11+i*3)*Math.sin(T*3.7+i*5)+.035*Math.sin(T*23.1+i)+ped*(.42+.16*Math.sin(T*31+i*9))-(Math.sin(T*1.31+i*2.4)*Math.sin(T*.53+i)>.95?.10:0));
@@ -472,7 +478,7 @@ async function start(){
       setTimeout(pytaj,400)};
     pytaj();
   }else miejsce();
-  window.maszyna={ustaw,spokojnie,natychmiast,naprzod,rysuj,stan:()=>({wartosc,p:p.slice(0,N),v:v.slice(0,N),spokojnie:spok&&spok.s,stoi:!spok&&czeka===null&&plan.every(x=>!x)&&v.every(x=>!x),liczydlo:KORALE.map(q=>q.l.reduce((s,b)=>s+(Math.abs(b.y-b.b)<.3&&b.a!==b.b?b.gora?5:1:0),0)).join(''),wszystko:[...p],obr})};
+  window.maszyna={ustaw,spokojnie,natychmiast,naprzod,rysuj,stan:()=>({wartosc,p:p.slice(0,N),v:v.slice(0,N),spokojnie:ruch.map(q=>q?1:0).join(''),stoi:!ruch.some(q=>q)&&czeka===null&&plan.every(x=>!x)&&v.every(x=>!x),liczydlo:KORALE.map(q=>q.l.reduce((s,b)=>s+(Math.abs(b.y-b.b)<.3&&b.a!==b.b?b.gora?5:1:0),0)).join(''),wszystko:[...p],obr})};
 }
 </script>
 </body>
