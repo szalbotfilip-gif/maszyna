@@ -10,7 +10,7 @@
 html,body{margin:0;height:100%;background:#000;overflow:hidden;color:var(--jasny);font-family:"Baskerville","Libre Baskerville",Georgia,serif}
 #scena{position:fixed;inset:0;display:grid;place-items:center}
 canvas{display:block}
-#panel{position:fixed;z-index:5;right:32px;top:32px;width:248px;background:#0d0906f2;border:1px solid #4d3a1b;border-radius:10px;box-shadow:0 12px 40px #000c;touch-action:none}
+#panel{position:fixed;z-index:5;right:32px;top:32px;width:300px;background:#0d0906f2;border:1px solid #4d3a1b;border-radius:10px;box-shadow:0 12px 40px #000c;touch-action:none}
 #belka{display:flex;align-items:center;gap:4px;padding:6px 6px 6px 14px;border-bottom:1px solid #4d3a1b;cursor:grab;user-select:none;-webkit-user-select:none;font-size:15px;color:var(--mosiadz)}
 #belka:active{cursor:grabbing}
 #belka span{flex:1}
@@ -21,6 +21,7 @@ form{display:grid;gap:10px;padding:14px}
 #panel iframe{display:block;width:100%;height:min(600px,calc(100vh - 110px));border:0;border-radius:0 0 10px 10px;background:#0d0906}
 body.siec #panel{width:380px}body.siec form{display:none}
 body.ciagnie iframe{pointer-events:none}
+[hidden]{display:none!important}
 #skroty{position:fixed;left:24px;bottom:18px;font-size:15px;color:#a98a50;transition:opacity .5s;pointer-events:none}
 body.cisza #skroty{opacity:0}body.cisza.ukryj{cursor:none}
 label{font-size:15px;color:var(--mosiadz)}
@@ -40,9 +41,9 @@ body.pilot #panel{position:static;width:min(270px,90vw);border:0;box-shadow:none
 </head>
 <body>
 <div id="scena"><canvas id="c"></canvas></div>
-<div id="skroty">H: pokaż lub schowaj panel &nbsp;·&nbsp; F: pełny ekran</div>
+<div id="skroty">H: pokaż lub schowaj panel &nbsp;·&nbsp; F: pełny ekran &nbsp;·&nbsp; D: dźwięk<span id="czeka"> &nbsp;·&nbsp; kliknij gdziekolwiek, żeby włączyć dźwięk</span></div>
 <div id="panel">
-  <div id="belka"><span>Panel</span><button type="button" id="okno">Osobne okno</button><button type="button" id="schowaj" aria-label="Schowaj panel">✕</button></div>
+  <div id="belka"><span>Panel</span><button type="button" id="glos" aria-pressed="true">Dźwięk wł.</button><button type="button" id="okno">Osobne okno</button><button type="button" id="schowaj" aria-label="Schowaj panel">✕</button></div>
   <form id="f" autocomplete="off">
     <label for="n">Liczba (do 6 cyfr)</label>
     <input id="n" inputmode="numeric" maxlength="6" placeholder="385106">
@@ -63,6 +64,32 @@ if(pilot){
   const wyslij=dodaj=>{if(pole.value&&window.opener)window.opener.postMessage({maszyna:pole.value,dodaj},'*');pole.select()};
   forma.addEventListener('submit',e=>{e.preventDefault();wyslij(false)});document.getElementById('dodaj').onclick=()=>wyslij(true);
 }else start();
+
+// Dźwięki liczone w kodzie, bez nagrań. czas() pozwala wyrenderować je też do pliku.
+function zrobDzwiek(ctx,czas=()=>ctx.currentTime){
+  const sr=ctx.sampleRate,los=()=>Math.random()*2-1;
+  const bufor=(sek,f,kan=1)=>{const b=ctx.createBuffer(kan,Math.ceil(sek*sr),sr);for(let k=0;k<kan;k++){const d=b.getChannelData(k);for(let i=0;i<d.length;i++)d[i]=f(i/sr,i)}return b};
+  // uderzenie metalu: krótki szum + kilka gasnących drgań [Hz, głośność, czas gaśnięcia]
+  const metal=(sek,drg,szum,tsz)=>{const f=drg.map(()=>Math.random()*6.28);return bufor(sek,t=>{let x=los()*szum*Math.exp(-t/tsz);drg.forEach(([h,g,z],n)=>x+=g*Math.sin(6.2832*h*t+f[n])*Math.exp(-t/z));return x*Math.min(1,t/.0004)*Math.min(1,(sek-t)/.004)})};
+  const KLIK=Array.from({length:8},(_,n)=>{const k=.9+n*.028;return metal(.05,[[1750*k,.30,.007],[2900*k,.22,.005],[4700*k,.13,.003],[410*k,.34,.010]],.5,.0012)});
+  const STUK=Array.from({length:3},(_,n)=>{const k=.95+n*.05;return metal(.34,[[84*k,.75,.075],[151*k,.5,.06],[530*k,.22,.035],[1010*k,.15,.028],[1790*k,.10,.018],[3100*k,.05,.010]],.45,.004)});
+  const dzw=(h,drg,sek)=>bufor(sek,t=>{let x=0;for(const[m,g,z]of drg)x+=g*Math.sin(6.2832*h*m*t)*Math.exp(-t/z);return x*Math.min(1,t/.0015)*(1-t/sek)**1.5});
+  const DZWON=dzw(784,[[.5,.16,1.5],[1,.42,1.25],[1.003,.20,1.1],[2.01,.20,.75],[2.76,.16,.5],[5.40,.07,.22]],5),DZWONEK=dzw(1568,[[1,.4,.5],[2.01,.14,.28],[2.76,.12,.2],[5.4,.05,.08]],2.2);
+  let br=0;const SZUM=bufor(2.7,los),POMRUK=bufor(3.1,()=>{br=(br+.03*los())/1.015;return br*2.6});
+  const wez=(typ,o)=>{const n=ctx['create'+typ]();for(const k in o)typeof o[k]==='number'&&n[k] instanceof AudioParam?n[k].value=o[k]:n[k]=o[k];return n};
+  const wyj=wez('Gain',{gain:.9}),lim=wez('DynamicsCompressor',{threshold:-12,knee:8,ratio:8,attack:.002,release:.16});wyj.connect(lim);lim.connect(ctx.destination);
+  const sala=wez('Convolver',{buffer:bufor(1.3,t=>los()*Math.exp(-t/.24),2)}),mokro=wez('Gain',{gain:.22});sala.connect(mokro);mokro.connect(wyj);   // delikatny pogłos
+  const graj=(b,g,pan=0,tempo=1,t=czas())=>{const q=wez('BufferSource',{buffer:b,playbackRate:tempo}),w=wez('Gain',{gain:g}),l=wez('StereoPanner',{pan});q.connect(w);w.connect(l);l.connect(wyj);l.connect(sala);q.start(t)};
+  const petla=(b,filtry)=>{const q=wez('BufferSource',{buffer:b,loop:true}),w=wez('Gain',{gain:0});let x=q;for(const f of filtry){const n=wez('BiquadFilter',f);x.connect(n);x=n}x.connect(w);w.connect(wyj);w.connect(sala);q.start(czas());return{w,q}};
+  const para=petla(SZUM,[{type:'highpass',frequency:1500},{type:'bandpass',frequency:4200,Q:.5}]),pomruk=petla(POMRUK,[{type:'lowpass',frequency:260},{type:'highpass',frequency:45}]);
+  const strona=i=>(i-2.5)/2.5*.45;
+  return{
+    klik(i,pred){graj(KLIK[(i+Math.floor(Math.random()*3))%8],.34/(1+Math.abs(pred)*.09),strona(i),.97+Math.random()*.06,czas()+Math.random()*.008)},
+    stop(i,mocno){graj(STUK[i%3],mocno?.62:.26,strona(i),mocno?1-i*.012:1.35);},
+    start(){graj(STUK[0],.5,.3,.8);graj(STUK[2],.3,.35,1.5,czas()+.09)},
+    dzwon(duzy){graj(duzy?DZWON:DZWONEK,duzy?.42:.15)},
+    klatka(buch,ped){const t=czas();para.w.gain.setTargetAtTime(Math.min(.2,buch*buch*.2),t,.04);pomruk.w.gain.setTargetAtTime(Math.min(1,ped)*.5,t,.08);pomruk.q.playbackRate.setTargetAtTime(.8+ped*.5,t,.1)}};
+}
 
 async function start(){
   const W=2000,H=1125,N=6,TAU=Math.PI*2;
@@ -243,6 +270,7 @@ async function start(){
 
   // ---------------------------------------------------------------- mechanika
   let wartosc='385106',T=0;
+  let dzwiek=null;                           // null = cisza
   const OMEGA=12,TLUM=.74,VMAX=13,AMAX=85;   // końcowe wskoczenie cyfry na miejsce (sprężyna)
   // Napięcie (sekundy): bębny stają po kolei od prawej, pierwsza cyfra ostatnia i najwolniej
   const PREDKOSC=13,ROZPED=.3,PIERWSZY=.6,ODSTEP=.32,HAMUJ=1.3,HAMUJ_OSTATNI=2.1,ZAWIS=.42;
@@ -318,7 +346,7 @@ async function start(){
     const u=Math.min(1,q.t/q.T),a=q.v0*q.T,u2=u*u,u3=u2*u;       // łagodny start i łagodne hamowanie (wielomian 5. stopnia)
     p[i]=q.p0+q.d*u3*(10-15*u+6*u2)+a*(u-6*u3+8*u3*u-3*u3*u2);
     v[i]=(q.d*30*u2*(1-2*u+u2)+a*(1-18*u2+32*u3-15*u2*u2))/q.T;
-    if(u>=1){p[i]=cel[i]=mod10(Math.round(q.p0+q.d));v[i]=0;ruch[i]=null}
+    if(u>=1){p[i]=cel[i]=mod10(Math.round(q.p0+q.d));v[i]=0;ruch[i]=null;if(dzwiek){dzwiek.stop(i,false);if(!ruch.some(x=>x))dzwiek.dzwon(false)}}
   }
   function ustaw(x){
     const s=String(x).replace(/\D/g,'').slice(-N).padStart(N,'0');
@@ -328,7 +356,7 @@ async function start(){
     for(let k=0;k<N;k++){const i=N-1-k;jedz(i,g,PREDKOSC,PIERWSZY+ODSTEP*k,k===N-1?HAMUJ_OSTATNI:HAMUJ,Number(s[i]),.05*k)}
     jedz(6,1,1.5,tk,HAMUJ_OSTATNI,0,0);jedz(7,1,1.3,tk,HAMUJ_OSTATNI,0,0);jedz(8,1,.36,tk,HAMUJ_OSTATNI,0,0);
     [9,7.5,11].forEach((pr,k)=>jedz(9+k,g,pr,PIERWSZY+.25*k,HAMUJ,0,.04*k));
-    wybuch=1;wartosc=s;return s;
+    dzwiek?.start();wybuch=1;wartosc=s;return s;
   }
 
   // Koła: [obraz, środek x, y, promień w obrazie, liczba zębów, kierunek, spłaszczenie, jasność, cień korpusu, faza]
@@ -378,15 +406,17 @@ async function start(){
       u=uzyj(q.adw);tex(u,'uV',V.a.t,0);tex(u,'uQ',G.a.t,1);gl.uniform2f(u('uTex'),...vt);gl.uniform1f(u('uDt'),dt);gl.uniform1f(u('uZan'),.62);do_(G.b);G.zam();
       gl.bindFramebuffer(gl.FRAMEBUFFER,null)}};
   }
-  function stuk(i){if(i===0)wybuch=Math.max(wybuch,1);else wybuch=Math.max(wybuch,.28)}
+  function stuk(i){if(dzwiek){dzwiek.stop(i,true);if(i===0)dzwiek.dzwon(true)}
+    if(i===0)wybuch=Math.max(wybuch,1);else wybuch=Math.max(wybuch,.28)}
 
-  let resztaPary=0;
+  let resztaPary=0;const poz=Array(N).fill(0);
   function naprzod(dt){
     const n=Math.max(1,Math.ceil(dt*480));for(let k=0;k<n;k++)krok(dt/n);T+=dt;
+    for(let i=0;i<N;i++){const q=Math.floor(p[i]+.5),d=Math.abs(q-poz[i]);poz[i]=q;if(dzwiek&&d&&d<3&&v[i])dzwiek.klik(i,v[i])}   // klik przy każdej mijanej cyfrze
     let sr=0;for(let i=0;i<N;i++){rozmycie[i]=v[i]/60*.6;sr+=Math.abs(v[i])/N}
     const chce=CISZA+ROZRUCH*Math.max(ruch.some(q=>q)?.2:0,Math.min(1,sr/PREDKOSC)**.8);obr+=(chce-obr)*(1-Math.exp(-dt/(chce>obr?.28:.55)));faza+=obr*dt;
     wybuch*=Math.exp(-dt/.42);if(wybuch<.004)wybuch=0;
-    const ped=Math.min(1,(obr-CISZA)/ROZRUCH);
+    const ped=Math.min(1,(obr-CISZA)/ROZRUCH);dzwiek?.klatka(wybuch,Math.max(0,ped));
     zar=[0,1].map(i=>1+.05*Math.sin(T*11+i*3)*Math.sin(T*3.7+i*5)+.035*Math.sin(T*23.1+i)+ped*(.42+.16*Math.sin(T*31+i*9))-(Math.sin(T*1.31+i*2.4)*Math.sin(T*.53+i)>.95?.10:0));
     // ciśnienie: wskazówka idzie w prawo podczas losowania i sprężyście wraca
     const a=(ped*1.35+.05*Math.sin(T*2.1)+.03*Math.sin(T*5.3)-cisn)*70-cisnV*7;cisnV+=a*dt;cisn+=cisnV*dt;
@@ -462,10 +492,22 @@ async function start(){
   // podpowiedź i kursor znikają, gdy nikt nie rusza myszą
   let usnij=0;const obudz=()=>{ja.classList.remove('cisza');clearTimeout(usnij);usnij=setTimeout(()=>ja.classList.add('cisza'),3000)};
   for(const n of['pointermove','pointerdown'])addEventListener(n,obudz);obudz();
+  // przeglądarka pozwala grać dopiero po pierwszym kliknięciu albo klawiszu
+  let glos=true,ctx=null,gotowy=null;try{glos=localStorage.getItem('dzwiek')!=='nie'}catch{}
+  const napisGlos=()=>{el('glos').textContent=glos?'Dźwięk wł.':'Dźwięk wył.';el('glos').setAttribute('aria-pressed',glos);el('czeka').hidden=!glos||!!dzwiek};
+  async function ustawGlos(){
+    if(glos&&navigator.userActivation?.hasBeenActive!==false){
+      try{if(!ctx){ctx=new AudioContext({latencyHint:'interactive'});gotowy=zrobDzwiek(ctx)}await ctx.resume();if(glos&&ctx.state==='running')dzwiek=gotowy}catch(e){console.warn('Dźwięk niedostępny',e)}
+    }else if(!glos){dzwiek=null;ctx?.suspend()}
+    napisGlos()}
+  const przelacz=()=>{glos=!glos;try{localStorage.setItem('dzwiek',glos?'tak':'nie')}catch{}ustawGlos()};
+  el('glos').onclick=przelacz;for(const n of['pointerup','keyup'])addEventListener(n,()=>{if(glos&&!dzwiek)ustawGlos()});
+  document.addEventListener('visibilitychange',()=>{if(ctx&&glos)document.hidden?ctx.suspend():ctx.resume()});napisGlos();
   addEventListener('keydown',e=>{
     if(e.metaKey||e.ctrlKey||e.altKey)return;
     if(e.key==='h'||e.key==='H'){e.preventDefault();pokaz(ja.classList.contains('ukryj'))}
     else if(e.key==='f'||e.key==='F'){e.preventDefault();document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})}
+    else if((e.key==='d'||e.key==='D')&&!e.repeat){e.preventDefault();przelacz()}
     else if(!siec&&/^\d$/.test(e.key)&&document.activeElement!==pole&&!ja.classList.contains('ukryj')){pole.value='';pole.focus()}
   });
   if(siec){
@@ -478,7 +520,7 @@ async function start(){
       setTimeout(pytaj,400)};
     pytaj();
   }else miejsce();
-  window.maszyna={ustaw,spokojnie,natychmiast,naprzod,rysuj,stan:()=>({wartosc,p:p.slice(0,N),v:v.slice(0,N),spokojnie:ruch.map(q=>q?1:0).join(''),stoi:!ruch.some(q=>q)&&czeka===null&&plan.every(x=>!x)&&v.every(x=>!x),liczydlo:KORALE.map(q=>q.l.reduce((s,b)=>s+(Math.abs(b.y-b.b)<.3&&b.a!==b.b?b.gora?5:1:0),0)).join(''),wszystko:[...p],obr})};
+  window.maszyna={podlacz:d=>{dzwiek=d},gra:()=>!!dzwiek&&ctx?.state,ustaw,spokojnie,natychmiast,naprzod,rysuj,stan:()=>({wartosc,p:p.slice(0,N),v:v.slice(0,N),spokojnie:ruch.map(q=>q?1:0).join(''),stoi:!ruch.some(q=>q)&&czeka===null&&plan.every(x=>!x)&&v.every(x=>!x),liczydlo:KORALE.map(q=>q.l.reduce((s,b)=>s+(Math.abs(b.y-b.b)<.3&&b.a!==b.b?b.gora?5:1:0),0)).join(''),wszystko:[...p],obr})};
 }
 </script>
 </body>
